@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useState} from 'react';
+import {onAuthStateChanged} from 'firebase/auth';
 import {Plus} from 'lucide-react';
 import {AccessDeniedView} from './components/AccessDeniedView.tsx';
 import {DashboardView} from './components/DashboardView.tsx';
@@ -13,7 +14,13 @@ import {SidebarLayout, type AppRoute} from './components/SidebarLayout.tsx';
 import {TransactionsView} from './components/TransactionsView.tsx';
 import {VerificationView} from './components/VerificationView.tsx';
 import {useRealtimeSync} from './hooks/useRealtimeSync.ts';
-import {logoutSession} from './services/treasuryStore.ts';
+import {auth} from './services/firebase.ts';
+import {
+  clearActiveRoomRole,
+  logoutSession,
+  restoreFirebaseSession,
+  setDemoActiveRole,
+} from './services/treasuryStore.ts';
 import type {
   DashboardSummary,
   MemberPaymentSummary,
@@ -37,6 +44,43 @@ const VALID_PATHS: AppRoute[] = [
 ];
 
 const ADMIN_ONLY_PATHS: AppRoute[] = ['/verifikasi', '/anggota', '/pengaturan'];
+const SESSION_STORAGE_KEY = 'kas_casper_session_v1';
+
+interface StoredSession {
+  token: string;
+  user: PublicUser;
+  roomConnection: RoomConnection | null;
+}
+
+function loadStoredSession(): StoredSession | null {
+  try {
+    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredSession>;
+    if (parsed && typeof parsed.token === 'string' && parsed.user?.id) {
+      return {
+        token: parsed.token,
+        user: parsed.user,
+        roomConnection: parsed.roomConnection ?? null,
+      };
+    }
+  } catch {
+    // ignore corrupted localStorage data
+  }
+  return null;
+}
+
+function saveStoredSession(session: StoredSession | null): void {
+  try {
+    if (!session) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function readCurrentRoute(): AppRoute | string {
   const hash = window.location.hash.replace(/^#/, '').trim();
@@ -56,9 +100,23 @@ function readCurrentRoute(): AppRoute | string {
 }
 
 export default function App() {
-  const [token, setToken] = useState<string | null>(null);
-  const [user, setUser] = useState<PublicUser | null>(null);
-  const [roomConnection, setRoomConnection] = useState<RoomConnection | null>(null);
+  const [initialSession] = useState<StoredSession | null>(() => loadStoredSession());
+  const [token, setToken] = useState<string | null>(() =>
+    initialSession?.token?.startsWith('demo:') ? initialSession.token : null,
+  );
+  const [user, setUser] = useState<PublicUser | null>(() =>
+    initialSession?.token?.startsWith('demo:') ? initialSession.user : null,
+  );
+  const [roomConnection, setRoomConnection] = useState<RoomConnection | null>(() => {
+    if (initialSession?.token?.startsWith('demo:')) {
+      setDemoActiveRole(initialSession.roomConnection?.activeRole ?? null);
+      return initialSession.roomConnection ?? null;
+    }
+    return null;
+  });
+  const [authChecking, setAuthChecking] = useState<boolean>(
+    () => !initialSession?.token?.startsWith('demo:'),
+  );
   const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
   const [currentPath, setCurrentPath] = useState<string>(() => readCurrentRoute());
 
@@ -79,6 +137,51 @@ export default function App() {
     title: string;
     subtitle?: string;
   } | null>(null);
+
+  // Restore Firebase session on reload
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!active) return;
+
+      const latestCached = loadStoredSession();
+      if (latestCached?.token?.startsWith('demo:')) {
+        setAuthChecking(false);
+        return;
+      }
+
+      if (fbUser) {
+        try {
+          const restored = await restoreFirebaseSession(fbUser, latestCached ?? undefined);
+          if (!active) return;
+          setToken(restored.token);
+          setUser(restored.user);
+          setRoomConnection(restored.roomConnection);
+          setDisconnectNotice(restored.disconnectNotice);
+          saveStoredSession({
+            token: restored.token,
+            user: restored.user,
+            roomConnection: restored.roomConnection,
+          });
+        } catch {
+          // Keep current state if restoration fails unexpectedly
+        } finally {
+          if (active) setAuthChecking(false);
+        }
+      } else {
+        setToken((prev) => (prev?.startsWith('demo:') ? prev : null));
+        setUser((prev) => (latestCached?.token?.startsWith('demo:') ? prev : null));
+        setRoomConnection((prev) => (latestCached?.token?.startsWith('demo:') ? prev : null));
+        saveStoredSession(null);
+        if (active) setAuthChecking(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     const onRouteChange = () => {
@@ -163,10 +266,26 @@ export default function App() {
   const handleCodeRotatedForMember = useCallback((message: string) => {
     setRoomConnection(null);
     setDisconnectNotice(message);
+    setUser((currUser) => {
+      setToken((currToken) => {
+        if (currToken && currUser) {
+          saveStoredSession({token: currToken, user: currUser, roomConnection: null});
+        }
+        return currToken;
+      });
+      return currUser;
+    });
   }, []);
 
   const handleAdminCodeUpdated = useCallback((newCode: string) => {
-    setRoomConnection((prev) => (prev ? {...prev, adminCode: newCode} : prev));
+    setRoomConnection((prev) => {
+      const next = prev ? {...prev, adminCode: newCode} : prev;
+      const cached = loadStoredSession();
+      if (cached && next) {
+        saveStoredSession({...cached, roomConnection: next});
+      }
+      return next;
+    });
   }, []);
 
   const {wsStatus, presence, liveNotice} = useRealtimeSync({
@@ -182,12 +301,17 @@ export default function App() {
     setUser(loggedInUser);
     setRoomConnection(null);
     setDisconnectNotice(null);
+    setAuthChecking(false);
+    saveStoredSession({token: newToken, user: loggedInUser, roomConnection: null});
   }
 
   function handleRoomConnected(freshToken: string, connection: RoomConnection) {
     setToken(freshToken);
     setRoomConnection(connection);
     setDisconnectNotice(null);
+    if (user) {
+      saveStoredSession({token: freshToken, user, roomConnection: connection});
+    }
 
     const target = readCurrentRoute();
     if (!VALID_PATHS.includes(target as AppRoute)) {
@@ -199,8 +323,12 @@ export default function App() {
   }
 
   function handleSwitchRole() {
+    void clearActiveRoomRole(token);
     setRoomConnection(null);
     setDisconnectNotice(null);
+    if (token && user) {
+      saveStoredSession({token, user, roomConnection: null});
+    }
   }
 
   async function handleRotateAdminCode() {
@@ -213,9 +341,13 @@ export default function App() {
       },
     );
     setToken(res.token);
-    setRoomConnection((prev) =>
-      prev ? {...prev, adminCode: res.adminCode, revision: res.revision} : prev,
-    );
+    const updatedConn: RoomConnection | null = roomConnection
+      ? {...roomConnection, adminCode: res.adminCode, revision: res.revision}
+      : null;
+    setRoomConnection(updatedConn);
+    if (user) {
+      saveStoredSession({token: res.token, user, roomConnection: updatedConn});
+    }
   }
 
   async function handleRotateInviteCode() {
@@ -229,6 +361,7 @@ export default function App() {
 
   function handleLogout() {
     const activeTok = token;
+    saveStoredSession(null);
     void logoutSession(activeTok);
     setToken(null);
     setUser(null);
@@ -244,6 +377,21 @@ export default function App() {
     setJustSubmittedPayment(false);
     window.location.hash = '#/dashboard';
     setCurrentPath('/dashboard');
+  }
+
+  // Step 0: Restoring session on page reload
+  if (authChecking) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-zinc-950 px-6 text-zinc-100">
+        <img
+          src={`${import.meta.env.BASE_URL}assets/aistudio/logo_6a64496a.jpg`}
+          alt="Logo Kas Casper"
+          referrerPolicy="no-referrer"
+          className="h-14 w-14 animate-pulse rounded-xl border border-orange-500/40 bg-black object-cover"
+        />
+        <p className="text-sm font-medium text-zinc-300">Memulihkan sesi Kas Casper...</p>
+      </div>
+    );
   }
 
   // Step 1: Login
@@ -347,6 +495,7 @@ export default function App() {
           token={token}
           transactions={transactions}
           members={members}
+          communityName={settings?.communityName}
           loading={loading}
           externalCreateTrigger={createTxTrigger}
           onRefresh={handleRefresh}

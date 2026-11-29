@@ -1,4 +1,4 @@
-import {signInWithPopup, signOut} from 'firebase/auth';
+import {signInWithPopup, signOut, type User} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -510,29 +510,34 @@ export async function loginWithGoogle(): Promise<{token: string; user: PublicUse
         createdAt: now,
         updatedAt: now,
       });
-
-      const memberRef = doc(db, 'members', uid);
-      const memberSnap = await getDoc(memberRef);
-      if (!memberSnap.exists()) {
-        await setDoc(memberRef, {
-          id: uid,
-          uid,
-          name: displayName,
-          email,
-          phone: '-',
-          division: isAdminUser ? 'Admin & Bendahara' : 'Anggota Casper',
-          joinedAt: new Date().toISOString().slice(0, 10),
-          status: 'aktif',
-          hasPaidCurrentMonth: false,
-          hasPendingCurrentMonth: false,
-          lastPaidAt: null,
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
+  }
+
+  try {
+    const memberRef = doc(db, 'members', uid);
+    const memberSnap = await getDoc(memberRef);
+    if (!memberSnap.exists()) {
+      const now = serverTimestamp();
+      await setDoc(memberRef, {
+        id: uid,
+        uid,
+        name: displayName,
+        email,
+        phone: '-',
+        division: isAdminUser ? 'Admin & Bendahara' : 'Anggota Casper',
+        joinedAt: new Date().toISOString().slice(0, 10),
+        status: 'aktif',
+        hasPaidCurrentMonth: false,
+        hasPendingCurrentMonth: false,
+        lastPaidAt: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `members/${uid}`);
   }
 
   if (isAdminUser) {
@@ -580,6 +585,164 @@ export function loginWithDemo(role: UserRole): {token: string; user: PublicUser}
       memberId: 'mem-andi',
     },
   };
+}
+
+export function setDemoActiveRole(role: UserRole | null): void {
+  demoActiveRole = role;
+}
+
+export async function clearActiveRoomRole(token: string | null): Promise<void> {
+  if (!token) return;
+  if (token.startsWith('demo:')) {
+    demoActiveRole = null;
+    return;
+  }
+  if (token.startsWith('firebase:') && auth.currentUser) {
+    try {
+      await updateDoc(doc(db, 'users', auth.currentUser.uid), {
+        activeRole: 'none',
+        joinedAdminCode: '',
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Ignore transient errors when switching role
+    }
+  }
+}
+
+export async function restoreFirebaseSession(
+  fbUser: User,
+  cached?: {user?: PublicUser; roomConnection?: RoomConnection | null},
+): Promise<{
+  token: string;
+  user: PublicUser;
+  roomConnection: RoomConnection | null;
+  disconnectNotice: string | null;
+}> {
+  const uid = fbUser.uid;
+  const email = (fbUser.email || cached?.user?.email || '').trim().toLowerCase();
+  const displayName = (
+    fbUser.displayName ||
+    cached?.user?.name ||
+    email.split('@')[0] ||
+    'Pengguna Casper'
+  ).trim();
+  const token = `firebase:${uid}`;
+
+  try {
+    const userSnap = await getDoc(doc(db, 'users', uid));
+    const userData = userSnap.exists() ? (userSnap.data() as Record<string, unknown>) : null;
+
+    let isAdminUser =
+      email === BOOTSTRAP_ADMIN_EMAIL ||
+      userData?.role === 'admin' ||
+      userData?.activeRole === 'admin';
+
+    if (!isAdminUser) {
+      try {
+        const adminSnap = await getDoc(doc(db, 'admins', uid));
+        if (adminSnap.exists()) isAdminUser = true;
+      } catch {
+        // Ignore if admin check fails
+      }
+    }
+
+    const restoredUser: PublicUser = {
+      id: uid,
+      name: String(userData?.name || displayName),
+      email: String(userData?.email || email),
+      role: isAdminUser ? 'admin' : 'anggota',
+      memberId: String(userData?.memberId || uid),
+    };
+
+    const activeRole = userData?.activeRole;
+    const joinedAdminCode =
+      typeof userData?.joinedAdminCode === 'string' ? userData.joinedAdminCode.trim() : '';
+
+    if (activeRole === 'admin' && isAdminUser) {
+      let adminCode = cached?.roomConnection?.adminCode || 'CSPR-7492';
+      try {
+        const secSnap = await getDoc(doc(db, 'treasurySecrets', 'admin'));
+        if (secSnap.exists() && secSnap.data()?.adminCode) {
+          adminCode = String(secSnap.data().adminCode);
+        }
+      } catch {
+        // Fallback to cached adminCode if offline
+      }
+      return {
+        token,
+        user: restoredUser,
+        roomConnection: {
+          activeRole: 'admin',
+          adminCode,
+          revision: Date.now(),
+        },
+        disconnectNotice: null,
+      };
+    }
+
+    if (activeRole === 'anggota' && joinedAdminCode) {
+      try {
+        const roomSnap = await getDoc(doc(db, 'roomCodes', joinedAdminCode));
+        if (roomSnap.exists() && roomSnap.data()?.isActive === true) {
+          return {
+            token,
+            user: restoredUser,
+            roomConnection: {
+              activeRole: 'anggota',
+              adminCode: joinedAdminCode,
+              revision: Date.now(),
+            },
+            disconnectNotice: null,
+          };
+        }
+        return {
+          token,
+          user: restoredUser,
+          roomConnection: null,
+          disconnectNotice:
+            'KodeAdmin telah diperbarui oleh Admin. Masukkan KodeAdmin terbaru untuk terhubung kembali.',
+        };
+      } catch {
+        if (cached?.roomConnection?.activeRole === 'anggota') {
+          return {
+            token,
+            user: restoredUser,
+            roomConnection: cached.roomConnection,
+            disconnectNotice: null,
+          };
+        }
+      }
+    }
+
+    return {
+      token,
+      user: restoredUser,
+      roomConnection: null,
+      disconnectNotice: null,
+    };
+  } catch {
+    if (cached?.user?.id === uid) {
+      return {
+        token,
+        user: cached.user,
+        roomConnection: cached.roomConnection ?? null,
+        disconnectNotice: null,
+      };
+    }
+    return {
+      token,
+      user: {
+        id: uid,
+        name: displayName,
+        email,
+        role: email === BOOTSTRAP_ADMIN_EMAIL ? 'admin' : 'anggota',
+        memberId: uid,
+      },
+      roomConnection: cached?.roomConnection ?? null,
+      disconnectNotice: null,
+    };
+  }
 }
 
 export async function logoutSession(token: string | null): Promise<void> {

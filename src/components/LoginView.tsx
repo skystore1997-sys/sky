@@ -24,15 +24,32 @@ export function LoginView({onLoginSuccess}: LoginViewProps) {
       const res = await loginWithGoogle();
       onLoginSuccess(res.token, res.user);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal masuk dengan akun Google.';
-      if (msg.includes('popup-closed-by-user')) {
+      const rawMsg = err instanceof Error ? err.message : 'Gagal masuk dengan akun Google.';
+      let friendly = rawMsg;
+
+      if (rawMsg.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(rawMsg) as {error?: string; path?: string};
+          friendly = parsed.error
+            ? `Gagal mengakses database (${parsed.path || 'Firestore'}): ${parsed.error}`
+            : rawMsg;
+        } catch {
+          friendly = rawMsg;
+        }
+      }
+
+      if (rawMsg.includes('popup-closed-by-user') || rawMsg.includes('cancelled-popup-request')) {
         setError('Login Google dibatalkan. Silakan coba lagi.');
-      } else if (msg.includes('unauthorized-domain')) {
+      } else if (rawMsg.includes('popup-blocked')) {
+        setError(
+          'Pop-up login Google diblokir browser. Izinkan pop-up untuk situs ini lalu coba lagi.',
+        );
+      } else if (rawMsg.includes('unauthorized-domain')) {
         setError(
           'Domain belum diizinkan di Firebase Authentication. Tambahkan domain GitHub Pages Anda di Firebase Console → Authentication → Settings → Authorized domains.',
         );
       } else {
-        setError(msg);
+        setError(friendly);
       }
     } finally {
       setGoogleLoading(false);
@@ -117,7 +134,7 @@ export function LoginView({onLoginSuccess}: LoginViewProps) {
             {error && (
               <div
                 role="alert"
-                className="mt-4 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-300"
+                className="mt-4 break-words [overflow-wrap:anywhere] rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-300"
               >
                 {error}
               </div>

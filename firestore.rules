@@ -29,7 +29,7 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isSignedInVerified() && request.auth.token.email == 'skystore1997@gmail.com';
+      return isSignedInVerified() && request.auth.token.email.lower() == 'skystore1997@gmail.com';
     }
 
     function isAdmin() {
@@ -240,7 +240,7 @@ service cloud.firestore {
         request.auth.uid == uid &&
         isValidAdminDoc(incoming()) &&
         incoming().uid == request.auth.uid &&
-        incoming().email == request.auth.token.email &&
+        incoming().email.lower() == request.auth.token.email.lower() &&
         incoming().createdAt == request.time &&
         (
           (isBootstrappedAdmin() && incoming().claimType == 'bootstrap') ||
@@ -263,7 +263,7 @@ service cloud.firestore {
         request.auth.uid == uid &&
         isValidUserDoc(incoming()) &&
         incoming().uid == request.auth.uid &&
-        incoming().email == request.auth.token.email &&
+        incoming().email.lower() == request.auth.token.email.lower() &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
@@ -335,7 +335,10 @@ service cloud.firestore {
     match /members/{memberId} {
       allow get: if isValidId(memberId) && (
         isAdmin() ||
-        (isSignedInVerified() && existing().uid == request.auth.uid)
+        (isSignedInVerified() && (
+          memberId == request.auth.uid ||
+          (resource != null && existing().uid == request.auth.uid)
+        ))
       );
       allow list: if isAdmin() || (isSignedInVerified() && resource.data.uid == request.auth.uid);
       allow create: if isSignedInVerified() &&
@@ -349,7 +352,7 @@ service cloud.firestore {
           (
             memberId == request.auth.uid &&
             incoming().uid == request.auth.uid &&
-            incoming().email == request.auth.token.email &&
+            incoming().email.lower() == request.auth.token.email.lower() &&
             incoming().status == 'aktif' &&
             incoming().hasPaidCurrentMonth == false &&
             incoming().hasPendingCurrentMonth == false
@@ -403,14 +406,14 @@ service cloud.firestore {
     }
 
     match /payments/{paymentId} {
-      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedInVerified() && existing().uid == request.auth.uid));
+      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedInVerified() && resource != null && existing().uid == request.auth.uid));
       allow list: if isAdmin() || (isSignedInVerified() && resource.data.uid == request.auth.uid);
       allow create: if isConnectedRoomMember() &&
         isValidId(paymentId) &&
         isValidPaymentSubmissionDoc(incoming()) &&
         incoming().id == paymentId &&
         incoming().uid == request.auth.uid &&
-        incoming().memberEmail == request.auth.token.email &&
+        incoming().memberEmail.lower() == request.auth.token.email.lower() &&
         incoming().status == 'pending' &&
         (!('adminNote' in incoming()) || incoming().adminNote == null) &&
         (!('verifiedAt' in incoming()) || incoming().verifiedAt == null) &&

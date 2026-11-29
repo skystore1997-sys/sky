@@ -1,7 +1,8 @@
 import {useEffect, useState, type FormEvent} from 'react';
-import {Eye, Pencil, Plus, Search, Trash2, Upload, X} from 'lucide-react';
+import {Check, Eye, FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload, X} from 'lucide-react';
 import type {Member, PublicUser, Transaction, TransactionType} from '../types.ts';
 import {apiRequest} from '../utils/api.ts';
+import {exportTransactionsToExcel} from '../utils/exportExcel.ts';
 import {fileToCompressedDataUrl, formatDateId, formatRupiah} from '../utils/format.ts';
 
 interface TransactionsViewProps {
@@ -9,6 +10,7 @@ interface TransactionsViewProps {
   token: string;
   transactions: Transaction[];
   members: Member[];
+  communityName?: string;
   loading: boolean;
   externalCreateTrigger?: number;
   onRefresh: () => Promise<void>;
@@ -29,6 +31,7 @@ export function TransactionsView({
   token,
   transactions,
   members,
+  communityName,
   loading,
   externalCreateTrigger = 0,
   onRefresh,
@@ -38,6 +41,7 @@ export function TransactionsView({
   const [filterType, setFilterType] = useState<'all' | TransactionType>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [monthFilter, setMonthFilter] = useState('all');
+  const [exportedNotice, setExportedNotice] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
@@ -228,14 +232,50 @@ export function TransactionsView({
         </div>
 
         {isAdmin ? (
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-lg bg-orange-500 px-4 py-2 text-xs font-bold text-zinc-950 transition-colors hover:bg-orange-400 whitespace-nowrap"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Catat Kas Masuk / Keluar</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={filtered.length === 0}
+              onClick={() => {
+                const filterLabel =
+                  filterType === 'all'
+                    ? 'Semua Transaksi'
+                    : filterType === 'income'
+                      ? 'Pemasukan'
+                      : 'Pengeluaran';
+                const periodLabel = monthFilter === 'all' ? 'Semua Periode' : monthFilter;
+                exportTransactionsToExcel(filtered, {
+                  communityName: communityName || 'Kas Casper',
+                  periodLabel,
+                  filterLabel,
+                });
+                setExportedNotice(true);
+                setTimeout(() => setExportedNotice(false), 2500);
+              }}
+              className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+            >
+              {exportedNotice ? (
+                <>
+                  <Check className="h-4 w-4 text-emerald-400" />
+                  <span>Excel Diunduh</span>
+                </>
+              ) : (
+                <>
+                  <FileSpreadsheet className="h-4 w-4" />
+                  <span>Export Excel</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-lg bg-orange-500 px-4 py-2 text-xs font-bold text-zinc-950 transition-colors hover:bg-orange-400 whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Catat Kas Masuk / Keluar</span>
+            </button>
+          </div>
         ) : (
           <span className="text-xs font-medium text-zinc-400">
             Mode Baca (Transparansi Kas Komunitas)
