@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type {PublicUser, RoomConnection} from '../types.ts';
 import {apiRequest} from '../utils/api.ts';
+import {OfflineIndicator, PWAInstallButton} from './PWAInstallButton.tsx';
 
 interface RoleConnectionViewProps {
   user: PublicUser;
@@ -19,7 +20,7 @@ interface RoleConnectionViewProps {
   onLogout: () => void;
 }
 
-const CASPER_LOGO = '/assets/aistudio/logo_6a64496a.jpg';
+const CASPER_LOGO = `${import.meta.env.BASE_URL}assets/aistudio/logo_6a64496a.jpg`;
 
 export function RoleConnectionView({
   user,
@@ -30,6 +31,8 @@ export function RoleConnectionView({
 }: RoleConnectionViewProps) {
   const [selectedChoice, setSelectedChoice] = useState<'admin' | 'anggota' | null>(null);
   const [adminCodeInput, setAdminCodeInput] = useState('');
+  const [inviteCodeInput, setInviteCodeInput] = useState('');
+  const [needsInviteInput, setNeedsInviteInput] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(disconnectNotice || null);
 
@@ -39,7 +42,7 @@ export function RoleConnectionView({
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
-  async function handleSelectAdmin() {
+  async function handleSelectAdmin(submittedInvite?: string) {
     setSelectedChoice('admin');
     setError(null);
     setLoading(true);
@@ -49,16 +52,29 @@ export function RoleConnectionView({
         {
           method: 'POST',
           token,
-          body: {selection: 'admin'},
+          body: {
+            selection: 'admin',
+            ...(submittedInvite ? {inviteCode: submittedInvite.trim().toUpperCase()} : {}),
+          },
         },
       );
+      setNeedsInviteInput(false);
       setIssuedAdminSession(res);
     } catch (err) {
       setIssuedAdminSession(null);
-      setError(err instanceof Error ? err.message : 'Gagal memilih peran Admin.');
+      const message = err instanceof Error ? err.message : 'Gagal memilih peran Admin.';
+      if (token.startsWith('firebase:') && user.role !== 'admin') {
+        setNeedsInviteInput(true);
+      }
+      setError(message);
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleClaimAdminSubmit(e: FormEvent) {
+    e.preventDefault();
+    await handleSelectAdmin(inviteCodeInput);
   }
 
   async function handleJoinAsMember(e: FormEvent) {
@@ -99,7 +115,7 @@ export function RoleConnectionView({
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
       <div className="mx-auto flex min-h-screen max-w-4xl flex-col justify-center px-5 py-10 sm:px-8">
         {/* Header Bar */}
-        <div className="flex items-center justify-between gap-4 border-b border-zinc-800 pb-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-5">
           <div className="flex items-center gap-3">
             <img
               src={CASPER_LOGO}
@@ -115,14 +131,17 @@ export function RoleConnectionView({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onLogout}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-red-500/40 hover:text-red-400"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>Ganti Akun</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <PWAInstallButton compact />
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-red-500/40 hover:text-red-400"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Ganti Akun</span>
+            </button>
+          </div>
         </div>
 
         {/* Prompt Title */}
@@ -209,12 +228,47 @@ export function RoleConnectionView({
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
+            ) : needsInviteInput ? (
+              <form
+                onSubmit={handleClaimAdminSubmit}
+                className="mt-6 space-y-3 border-t border-zinc-800 pt-5"
+              >
+                <div>
+                  <label
+                    htmlFor="kode-invite-input"
+                    className="block text-xs font-semibold text-zinc-300"
+                  >
+                    Kode Undangan Admin
+                  </label>
+                  <div className="relative mt-1.5">
+                    <KeyRound className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                    <input
+                      id="kode-invite-input"
+                      type="text"
+                      required
+                      value={inviteCodeInput}
+                      onChange={(e) => setInviteCodeInput(e.target.value.toUpperCase())}
+                      placeholder="Contoh: ADM-884210"
+                      className="h-11 w-full rounded-lg border border-zinc-700 bg-zinc-950 pr-3 pl-9 font-mono text-sm font-semibold uppercase tracking-wider text-zinc-100 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-zinc-500 focus:border-orange-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-orange-500 px-4 py-2.5 text-sm font-bold text-zinc-950 transition-colors hover:bg-orange-400 disabled:opacity-60"
+                >
+                  <span>{loading ? 'Memverifikasi...' : 'Daftar & Masuk sebagai Admin'}</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </form>
             ) : (
               <div className="mt-6 pt-2">
                 <button
                   type="button"
                   disabled={loading}
-                  onClick={handleSelectAdmin}
+                  onClick={() => void handleSelectAdmin()}
                   className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-orange-500 px-4 py-2.5 text-sm font-bold text-zinc-950 transition-colors hover:bg-orange-400 disabled:opacity-60"
                 >
                   <span>
@@ -264,7 +318,7 @@ export function RoleConnectionView({
                       autoFocus
                       value={adminCodeInput}
                       onChange={(e) => setAdminCodeInput(e.target.value.toUpperCase())}
-                      placeholder="Contoh: CSPR-1234"
+                      placeholder="Contoh: CSPR-7492"
                       className="h-11 w-full rounded-lg border border-zinc-700 bg-zinc-950 pr-3 pl-9 font-mono text-sm font-semibold uppercase tracking-wider text-zinc-100 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-zinc-500 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
                     />
                   </div>
@@ -298,6 +352,7 @@ export function RoleConnectionView({
           </div>
         </div>
       </div>
+      <OfflineIndicator />
     </div>
   );
 }

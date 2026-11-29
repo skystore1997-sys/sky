@@ -1,0 +1,209 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized Kas Casper administrator record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "claimType": { "type": "string", "enum": ["bootstrap", "invite"] },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "claimType", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and real-time KodeAdmin room binding.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "division": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "anggota"] },
+        "activeRole": { "type": "string", "enum": ["admin", "anggota", "none"] },
+        "joinedAdminCode": { "type": "string", "maxLength": 24 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["aktif", "nonaktif"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "phone", "division", "role", "activeRole", "joinedAdminCode", "memberId", "status", "createdAt", "updatedAt"]
+    },
+    "TreasuryConfig": {
+      "title": "TreasuryConfig",
+      "description": "Community treasury settings and aggregate summary shared with connected members.",
+      "type": "object",
+      "properties": {
+        "communityName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "monthlyDueAmount": { "type": "number" },
+        "currentPeriod": { "type": "string", "pattern": "^\\d{4}-\\d{2}$" },
+        "dueDayOfMonth": { "type": "number" },
+        "activeMemberCount": { "type": "number" },
+        "paidCount": { "type": "number" },
+        "unpaidCount": { "type": "number" },
+        "hasPrimaryAdmin": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["communityName", "monthlyDueAmount", "currentPeriod", "dueDayOfMonth", "activeMemberCount", "paidCount", "unpaidCount", "hasPrimaryAdmin", "updatedAt"]
+    },
+    "TreasurySecrets": {
+      "title": "TreasurySecrets",
+      "description": "Admin-only treasury codes (active KodeAdmin and admin invite code).",
+      "type": "object",
+      "properties": {
+        "adminCode": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "adminInviteCode": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminCode", "adminInviteCode", "updatedAt"]
+    },
+    "CodeLookup": {
+      "title": "CodeLookup",
+      "description": "Secret lookup document keyed by roomCode or inviteCode (no listing allowed).",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "isActive": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "isActive", "createdByUid", "createdAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Community member record and monthly dues tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "division": { "type": "string", "maxLength": 80 },
+        "joinedAt": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["aktif", "nonaktif"] },
+        "hasPaidCurrentMonth": { "type": "boolean" },
+        "hasPendingCurrentMonth": { "type": "boolean" },
+        "lastPaidAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "name", "email", "phone", "division", "joinedAt", "status", "hasPaidCurrentMonth", "hasPendingCurrentMonth", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Income or expense treasury transaction visible to connected members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "communityId": { "type": "string", "enum": ["casper"] },
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 20 },
+        "receiptImage": { "type": "string", "maxLength": 800000 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "memberName": { "type": "string", "maxLength": 100 },
+        "paymentSubmissionId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "communityId", "type", "category", "description", "amount", "date", "createdBy", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "PaymentMethod": {
+      "title": "PaymentMethod",
+      "description": "Treasury payment channel configured by Admin (Bank, E-Wallet, QRIS).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "communityId": { "type": "string", "enum": ["casper"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["bank", "ewallet", "qris"] },
+        "accountNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "accountHolder": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "qrisImage": { "type": "string", "maxLength": 800000 },
+        "instructions": { "type": "string", "maxLength": 300 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "communityId", "name", "type", "accountNumber", "accountHolder", "instructions", "isActive", "createdAt", "updatedAt"]
+    },
+    "PaymentSubmission": {
+      "title": "PaymentSubmission",
+      "description": "Member dues payment submission awaiting Admin verification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "memberEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "methodId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "methodName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "period": { "type": "string", "pattern": "^\\d{4}-\\d{2}$" },
+        "note": { "type": "string", "maxLength": 300 },
+        "proofImage": { "type": "string", "minLength": 10, "maxLength": 800000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "submittedAt": { "type": "string", "maxLength": 40 },
+        "verifiedAt": { "type": "string", "maxLength": 40 },
+        "verifiedBy": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "memberId", "memberName", "memberEmail", "methodId", "methodName", "amount", "period", "note", "proofImage", "status", "submittedAt", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authorized Kas Casper admin accounts."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles and active KodeAdmin bindings."
+    },
+    "/treasury/{docId}": {
+      "schema": { "$ref": "#/entities/TreasuryConfig" },
+      "description": "Public treasury settings and period summary (docId: config)."
+    },
+    "/treasurySecrets/{docId}": {
+      "schema": { "$ref": "#/entities/TreasurySecrets" },
+      "description": "Admin-only secret codes (docId: admin)."
+    },
+    "/roomCodes/{code}": {
+      "schema": { "$ref": "#/entities/CodeLookup" },
+      "description": "Active KodeAdmin lookup docs (get-only by exact code, no list)."
+    },
+    "/inviteCodes/{code}": {
+      "schema": { "$ref": "#/entities/CodeLookup" },
+      "description": "Admin registration invite lookup docs (get-only by exact code, no list)."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Community member roster and payment statuses."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Community income and expense ledger."
+    },
+    "/paymentMethods/{methodId}": {
+      "schema": { "$ref": "#/entities/PaymentMethod" },
+      "description": "Payment methods managed by Admin."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentSubmission" },
+      "description": "Dues payment submissions from members."
+    }
+  }
+}

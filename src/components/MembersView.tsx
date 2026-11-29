@@ -434,22 +434,10 @@ export function MembersView({
               </div>
 
               {!editingMember && (
-                <div>
-                  <label htmlFor="m-pass" className="block text-xs font-semibold text-zinc-300">
-                    Kata Sandi Awal Anggota
-                  </label>
-                  <input
-                    id="m-pass"
-                    type="text"
-                    required
-                    minLength={6}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="mt-1.5 h-10 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 font-mono text-sm text-zinc-100 focus:border-orange-500 focus:outline-none"
-                  />
-                  <p className="mt-1 text-[11px] text-zinc-500">
-                    Anggota dapat masuk dengan email dan kata sandi ini (min. 6 karakter).
-                  </p>
+                <div className="rounded-lg border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs text-zinc-400">
+                  Anggota dapat langsung masuk menggunakan akun Google mereka dan memasukkan{' '}
+                  <strong className="text-orange-400">KodeAdmin</strong> untuk terhubung secara
+                  real-time.
                 </div>
               )}
 

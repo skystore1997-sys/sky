@@ -1,5 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
-import type {PresenceInfo, RealtimeMessage, RoomConnection} from '../types.ts';
+import {collection, doc, onSnapshot, query, where} from 'firebase/firestore';
+import {auth, db, handleFirestoreError, OperationType} from '../services/firebase.ts';
+import {demoSyncBus} from '../services/treasuryStore.ts';
+import type {PresenceInfo, RoomConnection} from '../types.ts';
 
 export type WsConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
@@ -24,19 +27,15 @@ export function useRealtimeSync({
     adminOnline: roomConnection?.activeRole === 'admin',
     membersOnline: roomConnection?.activeRole === 'anggota' ? 1 : 0,
   });
-  const [lastSyncRevision, setLastSyncRevision] = useState<number>(roomConnection?.revision || 0);
   const [liveNotice, setLiveNotice] = useState<string | null>(null);
 
   const onSyncRef = useRef(onSyncRequired);
   const onRotatedMemberRef = useRef(onCodeRotatedForMember);
   const onAdminCodeUpdatedRef = useRef(onAdminCodeUpdated);
-  const activeRoleRef = useRef(roomConnection?.activeRole);
-  const revisionRef = useRef(roomConnection?.revision || 0);
 
   onSyncRef.current = onSyncRequired;
   onRotatedMemberRef.current = onCodeRotatedForMember;
   onAdminCodeUpdatedRef.current = onAdminCodeUpdated;
-  activeRoleRef.current = roomConnection?.activeRole;
 
   useEffect(() => {
     if (!token || !roomConnection) {
@@ -44,111 +43,156 @@ export function useRealtimeSync({
       return;
     }
 
-    let cancelled = false;
-    let socket: WebSocket | null = null;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let noticeTimer: ReturnType<typeof setTimeout> | null = null;
-    let retryAttempt = 0;
+    const showNotice = (msg: string) => {
+      setLiveNotice(msg);
+      if (noticeTimer) clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(() => setLiveNotice(null), 4000);
+    };
 
-    function connect(isReconnect: boolean) {
-      if (cancelled || !token || !roomConnection) return;
-      setWsStatus(isReconnect ? 'reconnecting' : 'connecting');
+    // Demo Mode real-time event bus
+    if (token.startsWith('demo:')) {
+      setWsStatus('connected');
+      setPresence({
+        onlineCount: 1,
+        adminOnline: roomConnection.activeRole === 'admin',
+        membersOnline: roomConnection.activeRole === 'anggota' ? 1 : 0,
+      });
 
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(
-        token,
-      )}&code=${encodeURIComponent(roomConnection.adminCode)}`;
-
-      socket = new WebSocket(url);
-
-      socket.onopen = () => {
-        if (cancelled) return;
-        retryAttempt = 0;
-        setWsStatus('connected');
+      const handleDemoChange = (ev: Event) => {
+        const custom = ev as CustomEvent<{message?: string}>;
+        void onSyncRef.current();
+        if (custom.detail?.message) showNotice(custom.detail.message);
       };
 
-      socket.onmessage = (event) => {
-        if (cancelled) return;
-        try {
-          const data = JSON.parse(event.data as string) as RealtimeMessage;
-
-          if (data.presence) {
-            setPresence(data.presence);
-          }
-
-          if (data.type === 'sync:init') {
-            if (data.revision > revisionRef.current) {
-              revisionRef.current = data.revision;
-              setLastSyncRevision(data.revision);
-              void onSyncRef.current();
-            } else {
-              revisionRef.current = data.revision;
-              setLastSyncRevision(data.revision);
-            }
-            return;
-          }
-
-          if (data.type === 'state:changed') {
-            revisionRef.current = data.revision;
-            setLastSyncRevision(data.revision);
-            void onSyncRef.current();
-            if (data.message) {
-              setLiveNotice(data.message);
-              if (noticeTimer) clearTimeout(noticeTimer);
-              noticeTimer = setTimeout(() => setLiveNotice(null), 4000);
-            }
-            return;
-          }
-
-          if (data.type === 'room:code_rotated') {
-            if (activeRoleRef.current === 'admin' && data.adminCode) {
-              onAdminCodeUpdatedRef.current(data.adminCode);
-            } else if (activeRoleRef.current === 'anggota') {
-              onRotatedMemberRef.current(
-                data.message ||
-                  'KodeAdmin telah diperbarui oleh Admin. Masukkan KodeAdmin terbaru.',
-              );
-            }
-          }
-        } catch {
-          // ignore malformed messages
-        }
-      };
-
-      socket.onclose = (ev) => {
-        if (cancelled) return;
-        // 4001 = code rotated, 4003 = unauthorized
-        if (ev.code === 4001 || ev.code === 4003) {
-          setWsStatus('disconnected');
-          return;
-        }
-        setWsStatus('reconnecting');
-        const delay = Math.min(5000, 1000 * Math.pow(1.6, retryAttempt));
-        retryAttempt += 1;
-        reconnectTimer = setTimeout(() => connect(true), delay);
-      };
-
-      socket.onerror = () => {
-        // onclose handles reconnect
+      demoSyncBus.addEventListener('change', handleDemoChange);
+      return () => {
+        demoSyncBus.removeEventListener('change', handleDemoChange);
+        if (noticeTimer) clearTimeout(noticeTimer);
       };
     }
 
-    connect(false);
+    // Firebase Firestore real-time listeners
+    if (!token.startsWith('firebase:') || !auth.currentUser) {
+      setWsStatus('disconnected');
+      return;
+    }
+
+    setWsStatus('connecting');
+    const uid = auth.currentUser.uid;
+    const unsubs: Array<() => void> = [];
+    let hydrated = false;
+    const hydrateTimer = setTimeout(() => {
+      hydrated = true;
+      setWsStatus('connected');
+    }, 600);
+
+    const triggerSync = (label?: string) => {
+      setWsStatus('connected');
+      if (hydrated) {
+        void onSyncRef.current();
+        if (label) showNotice(label);
+      }
+    };
+
+    // 1. Treasury config
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'treasury', 'config'),
+        () => triggerSync('Pengaturan kas diperbarui'),
+        (err) => handleFirestoreError(err, OperationType.GET, 'treasury/config'),
+      ),
+    );
+
+    // 2. Transactions
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'transactions'), where('communityId', '==', 'casper')),
+        () => triggerSync('Data transaksi kas diperbarui'),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'transactions'),
+      ),
+    );
+
+    // 3. Payment methods
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'paymentMethods'), where('communityId', '==', 'casper')),
+        () => triggerSync('Metode pembayaran diperbarui'),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'paymentMethods'),
+      ),
+    );
+
+    // 4. Room code validity (detects KodeAdmin rotation in real time)
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'roomCodes', roomConnection.adminCode),
+        (snap) => {
+          if (roomConnection.activeRole === 'anggota') {
+            if (!snap.exists() || snap.data()?.isActive !== true) {
+              onRotatedMemberRef.current(
+                'KodeAdmin telah diperbarui oleh Admin. Masukkan KodeAdmin terbaru untuk terhubung kembali.',
+              );
+            }
+          }
+        },
+        (err) => handleFirestoreError(err, OperationType.GET, `roomCodes/${roomConnection.adminCode}`),
+      ),
+    );
+
+    // 5. Payments (admin watches all; anggota watches own)
+    const paymentsQuery =
+      roomConnection.activeRole === 'admin'
+        ? collection(db, 'payments')
+        : query(collection(db, 'payments'), where('uid', '==', uid));
+    unsubs.push(
+      onSnapshot(
+        paymentsQuery,
+        () => triggerSync('Status pembayaran diperbarui'),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'payments'),
+      ),
+    );
+
+    // 6. Admin-only listeners (members & secrets)
+    if (roomConnection.activeRole === 'admin') {
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'members'),
+          () => triggerSync('Data anggota diperbarui'),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'members'),
+        ),
+      );
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'treasurySecrets', 'admin'),
+          (snap) => {
+            if (snap.exists()) {
+              const latest = String(snap.data().adminCode || '');
+              if (latest && latest !== roomConnection.adminCode) {
+                onAdminCodeUpdatedRef.current(latest);
+              }
+            }
+          },
+          (err) => handleFirestoreError(err, OperationType.GET, 'treasurySecrets/admin'),
+        ),
+      );
+    }
+
+    setPresence({
+      onlineCount: 1,
+      adminOnline: roomConnection.activeRole === 'admin',
+      membersOnline: roomConnection.activeRole === 'anggota' ? 1 : 0,
+    });
 
     return () => {
-      cancelled = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
+      clearTimeout(hydrateTimer);
       if (noticeTimer) clearTimeout(noticeTimer);
-      if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
-        socket.close();
-      }
+      unsubs.forEach((u) => u());
     };
   }, [token, roomConnection?.adminCode, roomConnection?.activeRole]);
 
   return {
     wsStatus,
     presence,
-    lastSyncRevision,
     liveNotice,
   };
 }

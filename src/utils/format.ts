@@ -64,7 +64,7 @@ export async function fileToCompressedDataUrl(file: File): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error('File gambar tidak valid atau rusak.'));
       img.onload = () => {
-        const maxDim = 1280;
+        const maxDim = 960;
         let width = img.width;
         let height = img.height;
 
@@ -87,7 +87,7 @@ export async function fileToCompressedDataUrl(file: File): Promise<string> {
           return;
         }
         ctx.drawImage(img, 0, 0, width, height);
-        const compressed = canvas.toDataURL('image/jpeg', 0.82);
+        const compressed = canvas.toDataURL('image/jpeg', 0.75);
         resolve(compressed);
       };
       img.src = result;

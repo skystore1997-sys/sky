@@ -1,0 +1,439 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSignedInVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedInVerified() && request.auth.token.email == 'skystore1997@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSignedInVerified() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isConnectedRoomMember() {
+      return isSignedInVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeRole == 'anggota' &&
+        isValidId(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.joinedAdminCode) &&
+        exists(/databases/$(database)/documents/roomCodes/$(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.joinedAdminCode)) &&
+        get(/databases/$(database)/documents/roomCodes/$(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.joinedAdminCode)).data.isActive == true;
+    }
+
+    function isValidCodeDoc(data) {
+      return data.keys().hasAll(['code', 'isActive', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly(['code', 'isActive', 'createdByUid', 'createdAt']) &&
+        data.code is string && data.code.size() >= 4 && data.code.size() <= 32 &&
+        data.isActive is bool &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'claimType', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'name', 'email', 'claimType', 'inviteCode', 'createdAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.claimType in ['bootstrap', 'invite'] &&
+        (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 32)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserDoc(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'email', 'phone', 'division', 'role',
+          'activeRole', 'joinedAdminCode', 'memberId', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'email', 'phone', 'division', 'role',
+          'activeRole', 'joinedAdminCode', 'memberId', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.phone is string && data.phone.size() <= 32 &&
+        data.division is string && data.division.size() <= 80 &&
+        data.role in ['admin', 'anggota'] &&
+        data.activeRole in ['admin', 'anggota', 'none'] &&
+        data.joinedAdminCode is string && data.joinedAdminCode.size() <= 24 &&
+        data.memberId is string && data.memberId.size() <= 128 &&
+        data.status in ['aktif', 'nonaktif'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTreasuryConfig(data) {
+      return data.keys().hasAll([
+          'communityName', 'monthlyDueAmount', 'currentPeriod',
+          'dueDayOfMonth', 'activeMemberCount', 'paidCount', 'unpaidCount',
+          'hasPrimaryAdmin', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'communityName', 'monthlyDueAmount', 'currentPeriod',
+          'dueDayOfMonth', 'activeMemberCount', 'paidCount', 'unpaidCount',
+          'hasPrimaryAdmin', 'updatedAt'
+        ]) &&
+        data.communityName is string && data.communityName.size() >= 1 && data.communityName.size() <= 80 &&
+        data.monthlyDueAmount is number && data.monthlyDueAmount >= 1000 &&
+        data.currentPeriod is string && data.currentPeriod.size() == 7 && data.currentPeriod.matches('^\\d{4}-\\d{2}$') &&
+        data.dueDayOfMonth is number && data.dueDayOfMonth >= 1 && data.dueDayOfMonth <= 28 &&
+        data.activeMemberCount is number && data.activeMemberCount >= 0 &&
+        data.paidCount is number && data.paidCount >= 0 &&
+        data.unpaidCount is number && data.unpaidCount >= 0 &&
+        data.hasPrimaryAdmin is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTreasurySecrets(data) {
+      return data.keys().hasAll(['adminCode', 'adminInviteCode', 'updatedAt']) &&
+        data.keys().hasOnly(['adminCode', 'adminInviteCode', 'updatedAt']) &&
+        data.adminCode is string && data.adminCode.size() >= 4 && data.adminCode.size() <= 24 &&
+        data.adminInviteCode is string && data.adminInviteCode.size() >= 4 && data.adminInviteCode.size() <= 32 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMemberDoc(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'name', 'email', 'phone', 'division', 'joinedAt',
+          'status', 'hasPaidCurrentMonth', 'hasPendingCurrentMonth', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'name', 'email', 'phone', 'division', 'joinedAt',
+          'status', 'hasPaidCurrentMonth', 'hasPendingCurrentMonth', 'lastPaidAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.uid is string && data.uid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.phone is string && data.phone.size() <= 32 &&
+        data.division is string && data.division.size() <= 80 &&
+        data.joinedAt is string && data.joinedAt.size() >= 8 && data.joinedAt.size() <= 20 &&
+        data.status in ['aktif', 'nonaktif'] &&
+        data.hasPaidCurrentMonth is bool &&
+        data.hasPendingCurrentMonth is bool &&
+        (!('lastPaidAt' in data) || data.lastPaidAt == null || (data.lastPaidAt is string && data.lastPaidAt.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTransactionDoc(data) {
+      return data.keys().hasAll([
+          'id', 'communityId', 'type', 'category', 'description', 'amount', 'date',
+          'createdBy', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'communityId', 'type', 'category', 'description', 'amount', 'date',
+          'receiptImage', 'memberId', 'memberName', 'paymentSubmissionId',
+          'createdBy', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.communityId == 'casper' &&
+        data.type in ['income', 'expense'] &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 400 &&
+        data.amount is number && data.amount > 0 &&
+        data.date is string && data.date.size() >= 8 && data.date.size() <= 20 &&
+        (!('receiptImage' in data) || data.receiptImage == null || (data.receiptImage is string && data.receiptImage.size() <= 800000)) &&
+        (!('memberId' in data) || data.memberId == null || (data.memberId is string && data.memberId.size() <= 128)) &&
+        (!('memberName' in data) || data.memberName == null || (data.memberName is string && data.memberName.size() <= 100)) &&
+        (!('paymentSubmissionId' in data) || data.paymentSubmissionId == null || (data.paymentSubmissionId is string && data.paymentSubmissionId.size() <= 128)) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 100 &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentMethodDoc(data) {
+      return data.keys().hasAll([
+          'id', 'communityId', 'name', 'type', 'accountNumber', 'accountHolder',
+          'instructions', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'communityId', 'name', 'type', 'accountNumber', 'accountHolder',
+          'qrisImage', 'instructions', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.communityId == 'casper' &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.type in ['bank', 'ewallet', 'qris'] &&
+        data.accountNumber is string && data.accountNumber.size() >= 1 && data.accountNumber.size() <= 64 &&
+        data.accountHolder is string && data.accountHolder.size() >= 1 && data.accountHolder.size() <= 100 &&
+        (!('qrisImage' in data) || data.qrisImage == null || (data.qrisImage is string && data.qrisImage.size() <= 800000)) &&
+        data.instructions is string && data.instructions.size() <= 300 &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentSubmissionDoc(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'memberId', 'memberName', 'memberEmail', 'methodId',
+          'methodName', 'amount', 'period', 'note', 'proofImage', 'status',
+          'submittedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'memberId', 'memberName', 'memberEmail', 'methodId',
+          'methodName', 'amount', 'period', 'note', 'proofImage', 'status',
+          'adminNote', 'submittedAt', 'verifiedAt', 'verifiedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 128 &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 100 &&
+        data.memberEmail is string && data.memberEmail.size() >= 3 && data.memberEmail.size() <= 160 &&
+        data.methodId is string && data.methodId.size() >= 1 && data.methodId.size() <= 128 &&
+        data.methodName is string && data.methodName.size() >= 1 && data.methodName.size() <= 80 &&
+        data.amount is number && data.amount >= 1000 &&
+        data.period is string && data.period.size() == 7 && data.period.matches('^\\d{4}-\\d{2}$') &&
+        data.note is string && data.note.size() <= 300 &&
+        data.proofImage is string && data.proofImage.size() >= 10 && data.proofImage.size() <= 800000 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('adminNote' in data) || data.adminNote == null || (data.adminNote is string && data.adminNote.size() <= 300)) &&
+        data.submittedAt is string && data.submittedAt.size() >= 8 && data.submittedAt.size() <= 40 &&
+        (!('verifiedAt' in data) || data.verifiedAt == null || (data.verifiedAt is string && data.verifiedAt.size() <= 40)) &&
+        (!('verifiedBy' in data) || data.verifiedBy == null || (data.verifiedBy is string && data.verifiedBy.size() <= 100)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- COLLECTIONS ---
+
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isSignedInVerified() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedInVerified() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidAdminDoc(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        (
+          (isBootstrappedAdmin() && incoming().claimType == 'bootstrap') ||
+          (
+            incoming().claimType == 'invite' &&
+            'inviteCode' in incoming() &&
+            isValidId(incoming().inviteCode) &&
+            exists(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCode)) &&
+            get(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCode)).data.isActive == true
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    match /users/{uid} {
+      allow get: if isSignedInVerified() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedInVerified() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidUserDoc(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().role == 'anggota' && incoming().activeRole == 'none' && incoming().joinedAdminCode == '') ||
+          (incoming().role == 'admin' && isAdmin())
+        );
+      allow update: if isSignedInVerified() &&
+        isValidId(uid) &&
+        isValidUserDoc(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            request.auth.uid == uid &&
+            incoming().role == existing().role &&
+            incoming().memberId == existing().memberId &&
+            incoming().status == existing().status &&
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'division', 'updatedAt']) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['joinedAdminCode', 'activeRole', 'updatedAt']) &&
+                (
+                  (incoming().activeRole == 'none' && incoming().joinedAdminCode == '') ||
+                  (
+                    incoming().activeRole == 'anggota' &&
+                    isValidId(incoming().joinedAdminCode) &&
+                    exists(/databases/$(database)/documents/roomCodes/$(incoming().joinedAdminCode)) &&
+                    get(/databases/$(database)/documents/roomCodes/$(incoming().joinedAdminCode)).data.isActive == true
+                  )
+                )
+              )
+            )
+          )
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /treasury/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || isConnectedRoomMember());
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidId(docId) && isValidTreasuryConfig(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /treasurySecrets/{docId} {
+      allow get: if isAdmin() && isValidId(docId);
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidId(docId) && isValidTreasurySecrets(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /roomCodes/{code} {
+      allow get: if isSignedInVerified() && isValidId(code);
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidId(code) && isValidCodeDoc(incoming()) && incoming().code == code;
+      allow delete: if isAdmin() && isValidId(code);
+    }
+
+    match /inviteCodes/{code} {
+      allow get: if isSignedInVerified() && isValidId(code);
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidId(code) && isValidCodeDoc(incoming()) && incoming().code == code;
+      allow delete: if isAdmin() && isValidId(code);
+    }
+
+    match /members/{memberId} {
+      allow get: if isValidId(memberId) && (
+        isAdmin() ||
+        (isSignedInVerified() && existing().uid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isSignedInVerified() && resource.data.uid == request.auth.uid);
+      allow create: if isSignedInVerified() &&
+        isValidId(memberId) &&
+        isValidMemberDoc(incoming()) &&
+        incoming().id == memberId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            memberId == request.auth.uid &&
+            incoming().uid == request.auth.uid &&
+            incoming().email == request.auth.token.email &&
+            incoming().status == 'aktif' &&
+            incoming().hasPaidCurrentMonth == false &&
+            incoming().hasPendingCurrentMonth == false
+          )
+        );
+      allow update: if isAdmin() &&
+        isValidId(memberId) &&
+        isValidMemberDoc(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(memberId);
+    }
+
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && (isAdmin() || isConnectedRoomMember());
+      allow list: if isAdmin() || (isSignedInVerified() && resource.data.communityId == 'casper' && isConnectedRoomMember());
+      allow create: if isAdmin() &&
+        isValidId(txId) &&
+        isValidTransactionDoc(incoming()) &&
+        incoming().id == txId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(txId) &&
+        isValidTransactionDoc(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(txId);
+    }
+
+    match /paymentMethods/{methodId} {
+      allow get: if isValidId(methodId) && (isAdmin() || isConnectedRoomMember());
+      allow list: if isAdmin() || (isSignedInVerified() && resource.data.communityId == 'casper' && isConnectedRoomMember());
+      allow create: if isAdmin() &&
+        isValidId(methodId) &&
+        isValidPaymentMethodDoc(incoming()) &&
+        incoming().id == methodId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(methodId) &&
+        isValidPaymentMethodDoc(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(methodId);
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedInVerified() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedInVerified() && resource.data.uid == request.auth.uid);
+      allow create: if isConnectedRoomMember() &&
+        isValidId(paymentId) &&
+        isValidPaymentSubmissionDoc(incoming()) &&
+        incoming().id == paymentId &&
+        incoming().uid == request.auth.uid &&
+        incoming().memberEmail == request.auth.token.email &&
+        incoming().status == 'pending' &&
+        (!('adminNote' in incoming()) || incoming().adminNote == null) &&
+        (!('verifiedAt' in incoming()) || incoming().verifiedAt == null) &&
+        (!('verifiedBy' in incoming()) || incoming().verifiedBy == null) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/paymentMethods/$(incoming().methodId));
+      allow update: if isAdmin() &&
+        isValidId(paymentId) &&
+        isValidPaymentSubmissionDoc(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().memberId == existing().memberId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status == 'pending' &&
+        (
+          (incoming().status == 'approved' &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'verifiedAt', 'verifiedBy', 'updatedAt'])) ||
+          (incoming().status == 'rejected' &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'verifiedAt', 'verifiedBy', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(paymentId);
+    }
+  }
+}

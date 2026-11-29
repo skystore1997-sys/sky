@@ -234,7 +234,8 @@ export function SettingsView({
           <div>
             <h2 className="text-base font-bold text-white">Kode Undangan Daftar Admin</h2>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Digunakan saat pengurus baru mendaftar akun melalui tab Daftar Akun → Daftar Admin.
+              Digunakan saat pengurus baru memilih &ldquo;Saya Admin&rdquo; setelah masuk dengan
+              akun Google mereka.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">

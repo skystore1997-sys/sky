@@ -13,6 +13,7 @@ import {SidebarLayout, type AppRoute} from './components/SidebarLayout.tsx';
 import {TransactionsView} from './components/TransactionsView.tsx';
 import {VerificationView} from './components/VerificationView.tsx';
 import {useRealtimeSync} from './hooks/useRealtimeSync.ts';
+import {logoutSession} from './services/treasuryStore.ts';
 import type {
   DashboardSummary,
   MemberPaymentSummary,
@@ -37,8 +38,19 @@ const VALID_PATHS: AppRoute[] = [
 
 const ADMIN_ONLY_PATHS: AppRoute[] = ['/verifikasi', '/anggota', '/pengaturan'];
 
-function normalizePath(rawPath: string): AppRoute | string {
-  const clean = rawPath.replace(/\/+$/, '') || '/';
+function readCurrentRoute(): AppRoute | string {
+  const hash = window.location.hash.replace(/^#/, '').trim();
+  if (hash) {
+    const cleanHash = hash.replace(/\/+$/, '') || '/dashboard';
+    return cleanHash === '/' ? '/dashboard' : cleanHash;
+  }
+
+  const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+  let pathname = window.location.pathname;
+  if (base && base !== '/' && pathname.startsWith(base)) {
+    pathname = pathname.slice(base.length) || '/';
+  }
+  const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/') return '/dashboard';
   return clean;
 }
@@ -48,9 +60,7 @@ export default function App() {
   const [user, setUser] = useState<PublicUser | null>(null);
   const [roomConnection, setRoomConnection] = useState<RoomConnection | null>(null);
   const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
-  const [currentPath, setCurrentPath] = useState<string>(() =>
-    normalizePath(window.location.pathname),
-  );
+  const [currentPath, setCurrentPath] = useState<string>(() => readCurrentRoute());
 
   // App data states
   const [loading, setLoading] = useState(false);
@@ -71,17 +81,21 @@ export default function App() {
   } | null>(null);
 
   useEffect(() => {
-    const onPopState = () => {
-      setCurrentPath(normalizePath(window.location.pathname));
+    const onRouteChange = () => {
+      setCurrentPath(readCurrentRoute());
     };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('popstate', onRouteChange);
+    window.addEventListener('hashchange', onRouteChange);
+    return () => {
+      window.removeEventListener('popstate', onRouteChange);
+      window.removeEventListener('hashchange', onRouteChange);
+    };
   }, []);
 
   const navigate = useCallback((path: AppRoute) => {
     setJustSubmittedPayment(false);
-    if (window.location.pathname !== path) {
-      window.history.pushState({}, '', path);
+    if (window.location.hash !== `#${path}`) {
+      window.location.hash = `#${path}`;
     }
     setCurrentPath(path);
   }, []);
@@ -175,9 +189,9 @@ export default function App() {
     setRoomConnection(connection);
     setDisconnectNotice(null);
 
-    const target = normalizePath(window.location.pathname);
+    const target = readCurrentRoute();
     if (!VALID_PATHS.includes(target as AppRoute)) {
-      window.history.replaceState({}, '', '/dashboard');
+      window.location.hash = '#/dashboard';
       setCurrentPath('/dashboard');
     } else {
       setCurrentPath(target);
@@ -214,6 +228,8 @@ export default function App() {
   }
 
   function handleLogout() {
+    const activeTok = token;
+    void logoutSession(activeTok);
     setToken(null);
     setUser(null);
     setRoomConnection(null);
@@ -226,7 +242,7 @@ export default function App() {
     setSettings(null);
     setAdminInviteCode('');
     setJustSubmittedPayment(false);
-    window.history.pushState({}, '', '/dashboard');
+    window.location.hash = '#/dashboard';
     setCurrentPath('/dashboard');
   }
 
@@ -373,7 +389,7 @@ export default function App() {
           onSuccess={async () => {
             await handleRefresh();
             setJustSubmittedPayment(true);
-            window.history.pushState({}, '', '/riwayat-saya');
+            window.location.hash = '#/riwayat-saya';
             setCurrentPath('/riwayat-saya');
           }}
           onOpenImage={handleOpenImage}

@@ -13,8 +13,9 @@ import {
   Users,
   Wifi,
 } from 'lucide-react';
-import type {PresenceInfo, PublicUser, UserRole} from '../types.ts';
 import type {WsConnectionStatus} from '../hooks/useRealtimeSync.ts';
+import type {PresenceInfo, PublicUser, UserRole} from '../types.ts';
+import {OfflineIndicator, PWAInstallButton} from './PWAInstallButton.tsx';
 
 export type AppRoute =
   | '/dashboard'
@@ -51,7 +52,7 @@ interface SidebarLayoutProps {
   children: ReactNode;
 }
 
-const CASPER_LOGO = '/assets/aistudio/logo_6a64496a.jpg';
+const CASPER_LOGO = `${import.meta.env.BASE_URL}assets/aistudio/logo_6a64496a.jpg`;
 
 export function SidebarLayout({
   user,
@@ -169,6 +170,10 @@ export function SidebarLayout({
           })}
         </nav>
 
+        <div className="mx-3 mb-3 flex flex-col gap-2">
+          <PWAInstallButton />
+        </div>
+
         {/* KodeAdmin & Live Sync Box */}
         <div className="mx-3 mb-3 rounded-xl border border-zinc-800 bg-zinc-950 p-3.5">
           <div className="flex items-center justify-between gap-2">
@@ -266,6 +271,9 @@ export function SidebarLayout({
           </div>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <div className="lg:hidden">
+              <PWAInstallButton compact />
+            </div>
             {primaryAction}
             <button
               type="button"
@@ -337,6 +345,7 @@ export function SidebarLayout({
           })}
         </nav>
       </div>
+      <OfflineIndicator />
     </div>
   );
 }
