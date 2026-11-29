@@ -456,5 +456,7 @@
     }
   ],
   "adminCode": "CSPR-4647",
-  "revision": 3
+  "revision": 4,
+  "adminInviteCode": "ADM-AC5F3D",
+  "customAdminClaimed": false
 }

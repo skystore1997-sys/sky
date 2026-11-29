@@ -19,6 +19,7 @@ import {
   computeMemberPaymentStatuses,
   computeTotals,
   generateAdminCode,
+  generateAdminInviteCode,
   getDb,
   saveDb,
   toPublicUser,
@@ -247,6 +248,115 @@ async function startServer() {
     res.json({user: req.authUser, activeRole: req.activeRole});
   });
 
+  app.get('/api/auth/registration-status', (_req, res) => {
+    const db = getDb();
+    const envInvite = process.env.ADMIN_INVITE_CODE?.trim();
+    const adminRequiresInviteCode = Boolean(envInvite) || db.customAdminClaimed;
+    res.json({adminRequiresInviteCode});
+  });
+
+  app.post('/api/auth/register', (req, res) => {
+    const db = getDb();
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const division = typeof req.body?.division === 'string' ? req.body.division.trim() : '';
+    const role: UserRole | null =
+      req.body?.role === 'admin' ? 'admin' : req.body?.role === 'anggota' ? 'anggota' : null;
+    const inviteCode =
+      typeof req.body?.inviteCode === 'string' ? req.body.inviteCode.trim().toUpperCase() : '';
+
+    if (!role) {
+      res.status(400).json({error: 'Pilih jenis pendaftaran: Admin atau Anggota.'});
+      return;
+    }
+    if (!name || name.length < 2) {
+      res.status(400).json({error: 'Nama lengkap wajib diisi (minimal 2 karakter).'});
+      return;
+    }
+    if (!email || !email.includes('@')) {
+      res.status(400).json({error: 'Masukkan alamat email yang valid.'});
+      return;
+    }
+    if (!password || password.length < 6) {
+      res.status(400).json({error: 'Kata sandi minimal 6 karakter.'});
+      return;
+    }
+    if (
+      db.users.some((u) => u.email.toLowerCase() === email) ||
+      db.members.some((m) => m.email.toLowerCase() === email)
+    ) {
+      res.status(409).json({error: 'Email tersebut sudah terdaftar. Silakan masuk dengan akun Anda.'});
+      return;
+    }
+
+    if (role === 'admin') {
+      const envInvite = process.env.ADMIN_INVITE_CODE?.trim().toUpperCase();
+      if (envInvite) {
+        const aBuf = Buffer.from(inviteCode, 'utf8');
+        const bBuf = Buffer.from(envInvite, 'utf8');
+        if (aBuf.length !== bBuf.length || !crypto.timingSafeEqual(aBuf, bBuf)) {
+          res.status(403).json({
+            error: 'Kode Undangan Admin tidak valid. Hubungi pengurus Admin utama.',
+          });
+          return;
+        }
+      } else if (db.customAdminClaimed) {
+        const expected = db.adminInviteCode.toUpperCase();
+        const aBuf = Buffer.from(inviteCode, 'utf8');
+        const bBuf = Buffer.from(expected, 'utf8');
+        if (aBuf.length !== bBuf.length || !crypto.timingSafeEqual(aBuf, bBuf)) {
+          res.status(403).json({
+            error:
+              'Admin utama sudah terdaftar. Masukkan Kode Undangan Admin dari menu Pengaturan Admin.',
+          });
+          return;
+        }
+      }
+      db.customAdminClaimed = true;
+    }
+
+    const memberId = `mem-${crypto.randomUUID().slice(0, 8)}`;
+    const userId = `usr-${crypto.randomUUID().slice(0, 8)}`;
+    const creds = hashPassword(password);
+
+    const newMember = {
+      id: memberId,
+      name,
+      email,
+      phone: phone || '-',
+      division: division || (role === 'admin' ? 'Admin & Bendahara' : 'Anggota Casper'),
+      joinedAt: new Date().toISOString().slice(0, 10),
+      status: 'aktif' as const,
+    };
+
+    const newUser = {
+      id: userId,
+      name,
+      email,
+      role,
+      memberId,
+      passwordHash: creds.hash,
+      passwordSalt: creds.salt,
+    };
+
+    db.members.push(newMember);
+    db.users.push(newUser);
+    saveDb(db);
+
+    broadcastStateChange(
+      'member:created',
+      `${role === 'admin' ? 'Admin' : 'Anggota'} baru mendaftar: ${name}`,
+    );
+
+    const token = signAuthToken(newUser.id, newUser.role);
+    res.status(201).json({
+      token,
+      user: toPublicUser(newUser),
+    });
+  });
+
   // --- POST-LOGIN ROLE & KODEADMIN ROOM CONNECTION ---
   app.post('/api/room/select-role', authenticate, (req: AuthenticatedRequest, res) => {
     const selection =
@@ -352,6 +462,16 @@ async function startServer() {
     res.json({
       token: freshToken,
       adminCode: db.adminCode,
+      revision: db.revision,
+    });
+  });
+
+  app.post('/api/room/rotate-invite-code', authenticate, requireAdmin, (_req, res) => {
+    const db = getDb();
+    db.adminInviteCode = generateAdminInviteCode();
+    saveDb(db);
+    res.json({
+      adminInviteCode: db.adminInviteCode,
       revision: db.revision,
     });
   });
@@ -809,6 +929,7 @@ async function startServer() {
       settings: db.settings,
       paymentMethods: db.paymentMethods,
       adminCode: db.adminCode,
+      adminInviteCode: db.adminInviteCode,
       revision: db.revision,
     });
   });

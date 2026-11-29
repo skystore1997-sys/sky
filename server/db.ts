@@ -20,6 +20,8 @@ export interface StoredUser extends PublicUser {
 
 export interface DatabaseSchema {
   adminCode: string;
+  adminInviteCode: string;
+  customAdminClaimed: boolean;
   revision: number;
   settings: TreasurySettings;
   users: StoredUser[];
@@ -34,6 +36,10 @@ const DB_PATH = path.join(DATA_DIR, 'casper-db.json');
 
 export function generateAdminCode(): string {
   return `CSPR-${crypto.randomInt(1000, 9999)}`;
+}
+
+export function generateAdminInviteCode(): string {
+  return `ADM-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 }
 
 function createSeedDatabase(): DatabaseSchema {
@@ -455,6 +461,8 @@ function createSeedDatabase(): DatabaseSchema {
 
   return {
     adminCode: generateAdminCode(),
+    adminInviteCode: generateAdminInviteCode(),
+    customAdminClaimed: false,
     revision: 1,
     settings: {
       communityName: 'Casper',
@@ -490,6 +498,14 @@ export function getDb(): DatabaseSchema {
     let needsSave = false;
     if (!parsed.adminCode) {
       parsed.adminCode = generateAdminCode();
+      needsSave = true;
+    }
+    if (!parsed.adminInviteCode) {
+      parsed.adminInviteCode = generateAdminInviteCode();
+      needsSave = true;
+    }
+    if (typeof parsed.customAdminClaimed !== 'boolean') {
+      parsed.customAdminClaimed = false;
       needsSave = true;
     }
     if (typeof parsed.revision !== 'number') {

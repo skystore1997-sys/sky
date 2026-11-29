@@ -17,20 +17,24 @@ import {fileToCompressedDataUrl, formatPeriodId, formatRupiah} from '../utils/fo
 interface SettingsViewProps {
   token: string;
   adminCode: string;
+  adminInviteCode: string;
   settings: TreasurySettings | null;
   paymentMethods: PaymentMethod[];
   onRefresh: () => Promise<void>;
   onRotateCode: () => Promise<void>;
+  onRotateInviteCode: () => Promise<void>;
   onOpenImage: (src: string, title: string, subtitle?: string) => void;
 }
 
 export function SettingsView({
   token,
   adminCode,
+  adminInviteCode,
   settings,
   paymentMethods,
   onRefresh,
   onRotateCode,
+  onRotateInviteCode,
   onOpenImage,
 }: SettingsViewProps) {
   const [communityName, setCommunityName] = useState(settings?.communityName || 'Casper');
@@ -203,27 +207,50 @@ export function SettingsView({
 
   return (
     <div className="space-y-6">
-      {/* KodeAdmin Real-Time */}
-      <section className="flex flex-col justify-between gap-4 rounded-xl border border-zinc-800 bg-zinc-900 p-6 sm:flex-row sm:items-center">
-        <div>
-          <h2 className="text-base font-bold text-white">KodeAdmin Koneksi Real-Time</h2>
-          <p className="mt-0.5 text-xs text-zinc-400">
-            Bagikan KodeAdmin ini kepada anggota saat mereka masuk agar data selalu tersinkronisasi.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="rounded-lg border border-orange-500/40 bg-zinc-950 px-4 py-2 font-mono text-lg font-bold tracking-wider text-orange-400">
-            {adminCode}
-          </span>
-          <button
-            type="button"
-            onClick={onRotateCode}
-            className="min-h-[40px] rounded-lg border border-zinc-700 bg-zinc-950 px-4 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:bg-zinc-800"
-          >
-            Buat KodeAdmin Baru
-          </button>
-        </div>
-      </section>
+      {/* KodeAdmin Real-Time & Kode Undangan Admin */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <section className="flex flex-col justify-between gap-4 rounded-xl border border-zinc-800 bg-zinc-900 p-6">
+          <div>
+            <h2 className="text-base font-bold text-white">KodeAdmin Koneksi Real-Time</h2>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              Bagikan kode ini kepada anggota saat mereka masuk agar data selalu tersinkronisasi.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="rounded-lg border border-orange-500/40 bg-zinc-950 px-4 py-2 font-mono text-lg font-bold tracking-wider text-orange-400">
+              {adminCode}
+            </span>
+            <button
+              type="button"
+              onClick={onRotateCode}
+              className="min-h-[40px] rounded-lg border border-zinc-700 bg-zinc-950 px-4 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:bg-zinc-800"
+            >
+              Buat KodeAdmin Baru
+            </button>
+          </div>
+        </section>
+
+        <section className="flex flex-col justify-between gap-4 rounded-xl border border-zinc-800 bg-zinc-900 p-6">
+          <div>
+            <h2 className="text-base font-bold text-white">Kode Undangan Daftar Admin</h2>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              Digunakan saat pengurus baru mendaftar akun melalui tab Daftar Akun → Daftar Admin.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="rounded-lg border border-zinc-700 bg-zinc-950 px-4 py-2 font-mono text-lg font-bold tracking-wider text-zinc-100">
+              {adminInviteCode || '-'}
+            </span>
+            <button
+              type="button"
+              onClick={onRotateInviteCode}
+              className="min-h-[40px] rounded-lg border border-zinc-700 bg-zinc-950 px-4 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:bg-zinc-800"
+            >
+              Perbarui Kode Undangan
+            </button>
+          </div>
+        </section>
+      </div>
 
       {/* Nominal Kas & Periode */}
       <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-6">

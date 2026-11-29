@@ -60,6 +60,7 @@ export default function App() {
   const [payments, setPayments] = useState<PaymentSubmission[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [settings, setSettings] = useState<TreasurySettings | null>(null);
+  const [adminInviteCode, setAdminInviteCode] = useState<string>('');
 
   const [justSubmittedPayment, setJustSubmittedPayment] = useState(false);
   const [createTxTrigger, setCreateTxTrigger] = useState(0);
@@ -111,14 +112,17 @@ export default function App() {
               settings: TreasurySettings;
               paymentMethods: PaymentMethod[];
               adminCode: string;
+              adminInviteCode: string;
             }>('/api/settings', {token: authToken}),
           ]);
           setMembers(memRes.members);
           setSettings(setRes.settings);
           setPaymentMethods(setRes.paymentMethods);
+          setAdminInviteCode(setRes.adminInviteCode || '');
         } else {
           setMembers([]);
           setSettings(null);
+          setAdminInviteCode('');
           setPaymentMethods(pmRes.paymentMethods);
         }
       } catch {
@@ -200,6 +204,15 @@ export default function App() {
     );
   }
 
+  async function handleRotateInviteCode() {
+    if (!token || roomConnection?.activeRole !== 'admin') return;
+    const res = await apiRequest<{adminInviteCode: string}>('/api/room/rotate-invite-code', {
+      method: 'POST',
+      token,
+    });
+    setAdminInviteCode(res.adminInviteCode);
+  }
+
   function handleLogout() {
     setToken(null);
     setUser(null);
@@ -211,6 +224,7 @@ export default function App() {
     setPayments([]);
     setPaymentMethods([]);
     setSettings(null);
+    setAdminInviteCode('');
     setJustSubmittedPayment(false);
     window.history.pushState({}, '', '/dashboard');
     setCurrentPath('/dashboard');
@@ -342,10 +356,12 @@ export default function App() {
         <SettingsView
           token={token}
           adminCode={roomConnection.adminCode}
+          adminInviteCode={adminInviteCode}
           settings={settings}
           paymentMethods={paymentMethods}
           onRefresh={handleRefresh}
           onRotateCode={handleRotateAdminCode}
+          onRotateInviteCode={handleRotateInviteCode}
           onOpenImage={handleOpenImage}
         />
       ) : currentPath === '/bayar-kas' ? (
